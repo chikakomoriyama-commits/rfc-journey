@@ -1410,7 +1410,8 @@ async function loadKoekake(force){
     box.innerHTML=`<div class="kk-empty">読み込めませんでした（${esc(kk.error)}）。<br>列が足りない場合は Supabase の SQL Editor で次を実行してください（1回だけ）。<pre style="margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;white-space:pre-wrap">${esc(KK_SQL)}</pre></div>`;
     return; }
   kk.error=null; kk.loaded=true;
-  kk.types=t.data||[]; kk.campaigns=c.data||[]; kk.ivs=i.data||[];
+  kk.types=t.data||[]; kk.campaigns=c.data||[];
+  kk.ivs=(i.data||[]).filter(r=>!kkCampaignFor(kkPerson(r.person_id),r.itype,r.campaign_id)?.archived_at);
   kk.cands=a.error?[]:(a.data||[]); kk.candError=a.error?a.error.message:null;
   kk.hasFollow=kk.ivs.length?('followup_on' in kk.ivs[0]):kk.hasFollow;
   kk.hasCampaign=kk.ivs.length?('campaign_id' in kk.ivs[0]):true;
@@ -1423,8 +1424,12 @@ async function loadKoekake(force){
 // ---- 用件の組み立て ----
 function kkCampaignFor(p,itype,campaignId){
   if(campaignId){return kk.campaigns.find(c=>c.id===campaignId)||null;}
+  if(!p)return null;
   const tags=personTags(p);
   return kk.campaigns.find(c=>c.itype===itype&&c.target_tag&&tags.includes(c.target_tag))||null;
+}
+function kkActiveCampaigns(){
+  return kk.campaigns.filter(c=>c.target_tag&&!c.archived_at);
 }
 function kkPurposes(p){
   const map=new Map(); const active=new Set(kk.types.filter(t=>t.is_active!==false).map(t=>t.itype));
@@ -1435,9 +1440,12 @@ function kkPurposes(p){
     return o;
   };
   // (2) タグ付きの用件
-  kk.campaigns.filter(c=>c.target_tag&&personTags(p).includes(c.target_tag)).forEach(c=>add(c.itype,c));
+  kkActiveCampaigns().filter(c=>personTags(p).includes(c.target_tag)).forEach(c=>add(c.itype,c));
   // (1) SQL側のルール
-  kk.cands.filter(x=>x.person_id===p.id&&active.has(x.itype)).forEach(x=>add(x.itype,kkCampaignFor(p,x.itype,null),{reason:x.reason,due_by:x.due_by}));
+  kk.cands.filter(x=>x.person_id===p.id&&active.has(x.itype)).forEach(x=>{
+    const camp=kkCampaignFor(p,x.itype,null);
+    if(!camp?.archived_at)add(x.itype,camp,{reason:x.reason,due_by:x.due_by});
+  });
   // (3) 記録（予定を含む）— 最新の1件をその用件の状態にする（ivs は id 降順）
   kk.ivs.filter(r=>r.person_id===p.id).forEach(r=>{
     const camp=kkCampaignFor(p,r.itype,r.campaign_id||null);
@@ -1518,7 +1526,7 @@ function renderKoekake(){
       }
       return `<div class="pur">${badge}${act}${r&&r.note?`<div class="note">${esc(r.note)}${r.added_by?` <span class="manual">(${esc(r.added_by.split('@')[0])})</span>`:''}</div>`:''}</div>`;
     }).join('');
-    const addSel=`<select class="addp" id="kkadd-${p.id}"><option value="">＋ 用件を足す…</option>${kk.campaigns.filter(c=>c.target_tag).map(c=>`<option value="c${c.id}">${esc(c.name)}</option>`).join('')}${kk.types.filter(t=>t.is_active!==false).map(t=>`<option value="${esc(t.itype)}">${esc(t.itype)} ${esc(t.name)}</option>`).join('')}</select>`;
+    const addSel=`<select class="addp" id="kkadd-${p.id}"><option value="">＋ 用件を足す…</option>${kkActiveCampaigns().map(c=>`<option value="c${c.id}">${esc(c.name)}</option>`).join('')}${kk.types.filter(t=>t.is_active!==false).map(t=>`<option value="${esc(t.itype)}">${esc(t.itype)} ${esc(t.name)}</option>`).join('')}</select>`;
     div.innerHTML=`<div>
         <div class="nm" onclick="openDetail(${p.id})">${esc(p.name)}</div>
         <div class="sub">${esc(p.email||'email不明')}${p.company?' ・ '+esc(p.company):''}${p.stage||p.standing?' ・ '+[p.stage,p.standing].filter(Boolean).map(esc).join(' × '):''}${p.last_year?' ・ 最終接触 '+esc(p.last_year):''}</div>
@@ -1593,7 +1601,7 @@ async function kkSetFollow(pid,date){
 // ---- タグ付きの用件（campaigns） ----
 function toggleCampaignForm(){document.getElementById('campaignForm').classList.toggle('open');}
 function renderCampaignList(){
-  const el=document.getElementById('cfList'); const cs=kk.campaigns.filter(c=>c.target_tag);
+  const el=document.getElementById('cfList'); const cs=kkActiveCampaigns();
   el.innerHTML=cs.length?'登録済み: '+cs.map(c=>`<b>${esc(c.name)}</b>（タグ ${esc(c.target_tag)}${c.event_date?'・'+c.event_date:''}・${persons.filter(p=>personTags(p).includes(c.target_tag)).length}人） <span style="color:#a33;cursor:pointer" onclick="delCampaign(${c.id})">削除</span>`).join('<br>'):'まだありません。';
 }
 async function kkEnsureType(){
