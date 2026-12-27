@@ -41,6 +41,10 @@
   .kk-head{display:flex;flex-direction:column;gap:10px;margin-bottom:12px;}
   .kk-head .toolbar select{width:auto;max-width:260px;}
   #campaignForm select{width:auto;}
+  #cfList .campaign-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:6px;}
+  #cfList .kk-btn{min-height:28px;padding:3px 9px;font-size:12px;}
+  #cfList details{margin-top:10px;}
+  #cfList summary{cursor:pointer;}
   .kk-sum{display:flex;gap:10px;flex-wrap:wrap;}
   .kk-sum .tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 20px;min-width:150px;cursor:pointer;}
   .kk-sum .tile:hover{border-color:var(--accent);}
@@ -289,7 +293,7 @@
         <option value="name">並び: 名前順</option>
         <option value="recent">並び: 最終接触が古い順</option>
       </select>
-      <button class="kk-btn ghost" onclick="toggleCampaignForm()">＋ 用件をまとめて登録（タグの人全員に）</button>
+      <button class="kk-btn ghost" onclick="toggleCampaignForm()">用件の登録・管理</button>
       <button class="kk-btn ghost" onclick="loadKoekake(true)">↻ 更新</button>
     </div>
     <div class="tpform" id="campaignForm">
@@ -1495,7 +1499,7 @@ function renderKoekake(){
   // 用件の選択肢
   const pf=document.getElementById('kkPurposeF'); const keep=pf.value; const labels=new Set();
   persons.forEach(p=>{ if(kkAlive(p)||kk.ivs.some(r=>r.person_id===p.id)) kkPurposes(p).forEach(o=>labels.add(o.label)); });
-  pf.innerHTML='<option value="">用件: 全て</option>'+[...labels].sort((a,b)=>a.localeCompare(b,'ja')).map(l=>`<option value="${esc(l)}">${esc(l)}</option>`).join(''); pf.value=keep;
+  pf.innerHTML='<option value="">用件: 全て</option>'+[...labels].sort((a,b)=>a.localeCompare(b,'ja')).map(l=>`<option value="${esc(l)}">${esc(l)}</option>`).join(''); pf.value=labels.has(keep)?keep:'';
   // 集計（絞り込み前）
   const saveF=kk.filter; kk.filter='all'; const all=kkRows(); kk.filter=saveF;
   const n={all:all.length,todo:all.filter(r=>r.st==='todo').length,contacted:all.filter(r=>r.st==='contacted').length,follow:all.filter(r=>r.fu).length,final:all.filter(r=>r.st==='final').length,none:all.filter(r=>r.st==='none').length};
@@ -1601,8 +1605,32 @@ async function kkSetFollow(pid,date){
 // ---- タグ付きの用件（campaigns） ----
 function toggleCampaignForm(){document.getElementById('campaignForm').classList.toggle('open');}
 function renderCampaignList(){
-  const el=document.getElementById('cfList'); const cs=kkActiveCampaigns();
-  el.innerHTML=cs.length?'登録済み: '+cs.map(c=>`<b>${esc(c.name)}</b>（タグ ${esc(c.target_tag)}${c.event_date?'・'+c.event_date:''}・${persons.filter(p=>personTags(p).includes(c.target_tag)).length}人） <span style="color:#a33;cursor:pointer" onclick="delCampaign(${c.id})">削除</span>`).join('<br>'):'まだありません。';
+  const el=document.getElementById('cfList');
+  const active=kkActiveCampaigns();
+  const archived=kk.campaigns.filter(c=>c.target_tag&&c.archived_at);
+  const wasOpen=el.querySelector('details')?.open;
+  const entries=active.map(c=>{
+    const people=persons.filter(p=>personTags(p).includes(c.target_tag)).length;
+    return `<div class="campaign-row"><span><b>${esc(c.name)}</b>（タグ ${esc(c.target_tag)}${c.event_date?'・'+c.event_date:''}・${people}人）</span>
+      <button type="button" class="kk-btn ghost" onclick="setCampaignArchived(${c.id},true,this)">アーカイブ</button>
+      <button type="button" class="kk-btn ghost" onclick="delCampaign(${c.id})">削除</button></div>`;
+  }).join('');
+  const history=archived.map(c=>`<div class="campaign-row"><b>${esc(c.name)}</b>
+    <button type="button" class="kk-btn ghost" onclick="setCampaignArchived(${c.id},false,this)">一覧に戻す</button></div>`).join('');
+  el.innerHTML=(entries||'表示中の用件はありません。')+(history?`<details${wasOpen?' open':''}><summary>アーカイブ済み（${archived.length}件）</summary>${history}</details>`:'');
+}
+async function setCampaignArchived(id,archive,button){
+  button.disabled=true;
+  try{
+    const {data,error}=await sb.from('campaigns').update({archived_at:archive?new Date().toISOString():null}).eq('id',id).select('id').maybeSingle();
+    if(error||!data){
+      alert('用件を更新できませんでした。'+(error?' '+error.message:''));
+      return;
+    }
+    await loadKoekake(true);
+  }finally{
+    button.disabled=false;
+  }
 }
 async function kkEnsureType(){
   if(kk.types.find(x=>x.itype==='EV'))return 'EV';
